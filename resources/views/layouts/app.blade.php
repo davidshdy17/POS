@@ -9,6 +9,9 @@
  <meta name="theme-color" content="#2563eb"><meta name="csrf-token" content="{{ csrf_token() }}">
  <title>@yield('title', 'Ringkasan') · {{ $store }}</title>
  <link rel="stylesheet" href="{{ asset('css/pos.css') }}">
+     <link rel="icon"
+          type="image/png"
+          href="{{ asset('POS.png') }}">
  <script src="{{ asset('js/app.js') }}" defer></script>
  @stack('head')
 </head>

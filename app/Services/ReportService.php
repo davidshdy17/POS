@@ -2,13 +2,24 @@
 
 namespace App\Services;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 class ReportService
 {
+    public function activeTransactions(): Builder
+    {
+        $query = DB::table('transactions');
+        if (DB::getSchemaBuilder()->hasColumn('transactions', 'cancelled_at')) {
+            $query->whereNull('transactions.cancelled_at');
+        }
+
+        return $query;
+    }
+
     public function summary(string $from, string $to): array
     {
-        $transactions = DB::table('transactions')->whereBetween('date', [$from, $to]);
+        $transactions = $this->activeTransactions()->whereBetween('date', [$from, $to]);
         $sales = (clone $transactions)->where('type', 'sale');
         $revenue = (int) (clone $sales)->sum('total');
         $cogs = (int) (clone $sales)->sum('cost');

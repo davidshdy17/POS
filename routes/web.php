@@ -10,7 +10,7 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('/setup', [AuthController::class, 'setup'])->middleware('throttle:5,1')->name('setup');
 });
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'owner'])->group(function () {
     Route::get('/', [PosController::class, 'dashboard'])->name('dashboard');
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::put('/password', [AuthController::class, 'password'])->name('password');
@@ -22,6 +22,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/transaksi', [PosController::class, 'checkout'])->name('checkout');
     Route::get('/transaksi', [PosController::class, 'history'])->name('history');
     Route::get('/transaksi/{id}', [PosController::class, 'receipt'])->whereNumber('id')->name('receipt');
+    Route::post('/pembelian/{id}/batalkan', [PosController::class, 'cancelPurchase'])->whereNumber('id')->name('purchases.cancel');
     Route::get('/stok', [PosController::class, 'stock'])->name('stock');
     Route::post('/stok/rusak', [PosController::class, 'waste'])->name('waste');
     Route::get('/biaya', [PosController::class, 'expenses'])->name('expenses');

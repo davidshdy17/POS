@@ -44,6 +44,11 @@ class PosTest extends TestCase
             'payment' => 'cash', 'paid' => 1000000, 'discount' => 0, 'items' => [['product_id' => $product, 'quantity' => $qty]]];
     }
 
+    private function transactionId(string $requestKey): int
+    {
+        return (int) DB::table('transactions')->where('request_key', $requestKey)->value('id');
+    }
+
     public function test_guest_must_login_and_first_owner_can_set_up_once(): void
     {
         $this->get('/')->assertRedirect('/login');
@@ -78,7 +83,8 @@ class PosTest extends TestCase
         $product = $this->product();
         $this->post('/transaksi', $this->purchase($product))->assertSessionHasNoErrors();
         $this->post('/transaksi', $this->sale($product))->assertSessionHasNoErrors();
-        foreach (['/', '/produk', '/kasir', '/stok', '/transaksi', '/laporan', '/produk?edit='.$product, '/transaksi/1', '/transaksi/2'] as $path) {
+        $receipts = DB::table('transactions')->pluck('id')->map(fn ($id) => '/transaksi/'.$id)->all();
+        foreach (['/', '/produk', '/kasir', '/stok', '/transaksi', '/laporan', '/produk?edit='.$product, ...$receipts] as $path) {
             $this->get($path)->assertOk();
         }
     }
@@ -87,14 +93,18 @@ class PosTest extends TestCase
     {
         $this->owner();
         $id = $this->product();
-        $this->post('/transaksi', $this->purchase($id))->assertRedirect('/transaksi/1');
+        $purchase = $this->purchase($id);
+        $response = $this->post('/transaksi', $purchase);
+        $response->assertRedirect('/transaksi/'.$this->transactionId($purchase['request_key']));
         $sale = $this->sale($id, '1.250');
         $sale['discount'] = 2500;
         $sale['paid'] = 50000;
-        $this->post('/transaksi', $sale)->assertRedirect('/transaksi/2');
+        $response = $this->post('/transaksi', $sale);
+        $saleId = $this->transactionId($sale['request_key']);
+        $response->assertRedirect('/transaksi/'.$saleId);
         $this->assertDatabaseHas('products', ['id' => $id, 'stock_qty' => 8750, 'stock_value' => 175000]);
-        $this->assertDatabaseHas('transactions', ['id' => 2, 'total' => 35000, 'cost' => 25000, 'paid' => 50000]);
-        $this->get('/transaksi/2')->assertSee('Rp 15.000');
+        $this->assertDatabaseHas('transactions', ['id' => $saleId, 'total' => 35000, 'cost' => 25000, 'paid' => 50000]);
+        $this->get('/transaksi/'.$saleId)->assertSee('Rp 15.000');
     }
 
     public function test_weighted_cost_updates_without_changing_historical_profit(): void
@@ -103,9 +113,10 @@ class PosTest extends TestCase
         $id = $this->product();
         $this->post('/transaksi', $this->purchase($id, '2', 10000));
         $this->post('/transaksi', $this->purchase($id, '2', 20000));
-        $this->post('/transaksi', $this->sale($id));
+        $sale = $this->sale($id);
+        $this->post('/transaksi', $sale);
         $this->post('/transaksi', $this->purchase($id, '1', 50000));
-        $this->assertDatabaseHas('transactions', ['id' => 3, 'cost' => 15000]);
+        $this->assertDatabaseHas('transactions', ['id' => $this->transactionId($sale['request_key']), 'cost' => 15000]);
         $this->assertDatabaseHas('products', ['id' => $id, 'stock_qty' => 4000, 'stock_value' => 95000]);
     }
 
@@ -151,8 +162,10 @@ class PosTest extends TestCase
         $id = $this->product();
         $this->post('/transaksi', $this->purchase($id));
         $sale = $this->sale($id);
-        $this->post('/transaksi', $sale)->assertRedirect('/transaksi/2');
-        $this->post('/transaksi', $sale)->assertRedirect('/transaksi/2');
+        $first = $this->post('/transaksi', $sale);
+        $saleId = $this->transactionId($sale['request_key']);
+        $first->assertRedirect('/transaksi/'.$saleId);
+        $this->post('/transaksi', $sale)->assertRedirect('/transaksi/'.$saleId);
         $this->assertDatabaseCount('transactions', 2);
         $this->assertDatabaseHas('products', ['id' => $id, 'stock_qty' => 9000]);
     }
@@ -184,7 +197,7 @@ class PosTest extends TestCase
         $sale['paid'] = 0;
         $sale['items'][0]['price'] = 1;
         $this->post('/transaksi', $sale)->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('transactions', ['id' => 2, 'total' => 30000, 'paid' => 30000]);
+        $this->assertDatabaseHas('transactions', ['id' => $this->transactionId($sale['request_key']), 'total' => 30000, 'paid' => 30000]);
     }
 
     public function test_pcs_cannot_have_fractional_quantity(): void

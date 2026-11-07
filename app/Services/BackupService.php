@@ -13,11 +13,17 @@ class BackupService
 {
     public const TABLES = ['users', 'products', 'transactions', 'transaction_items', 'stock_movements', 'expenses'];
 
+    private function tables(): array
+    {
+        return DB::getSchemaBuilder()->hasTable('mobile_receipts')
+            ? [...self::TABLES, 'mobile_devices', 'mobile_receipts'] : self::TABLES;
+    }
+
     public function create(): string
     {
         $payload = DB::transaction(function () {
             $tables = [];
-            foreach (self::TABLES as $table) {
+            foreach ($this->tables() as $table) {
                 $tables[$table] = DB::table($table)->orderBy('id')->get()->map(function ($row) use ($table) {
                     $data = (array) $row;
                     if ($table === 'users') {
@@ -28,7 +34,7 @@ class BackupService
                 })->all();
             }
 
-            return ['version' => 1, 'created_at' => now()->toIso8601String(), 'tables' => $tables,
+            return ['version' => count($tables) > count(self::TABLES) ? 2 : 1, 'created_at' => now()->toIso8601String(), 'tables' => $tables,
                 'store' => DB::table('settings')->whereIn('key', ['store_name', 'store_address', 'store_phone'])->pluck('value', 'key')->all()];
         });
         $json = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -56,10 +62,31 @@ class BackupService
             throw new RuntimeException('Checksum backup tidak sesuai.');
         }
         $data = json_decode($envelope['payload'], true, 512, JSON_THROW_ON_ERROR);
-        if (($data['version'] ?? null) !== 1 || array_keys($data['tables'] ?? []) !== self::TABLES || empty($data['tables']['users'])) {
+        $version = $data['version'] ?? null;
+        $expected = $version === 1 ? self::TABLES : $this->tables();
+        if (! in_array($version, [1, 2], true) || array_keys($data['tables'] ?? []) !== $expected || empty($data['tables']['users'])) {
             throw new RuntimeException('Versi atau isi backup tidak didukung.');
         }
-        foreach (self::TABLES as $table) {
+        if ($version === 1 && DB::getSchemaBuilder()->hasTable('mobile_receipts')) {
+            if (DB::table('mobile_receipts')->exists()) {
+                throw new RuntimeException('Backup lama tidak membawa receipt mobile. Pulihkan pada database tujuan kosong agar idempotency tidak hilang.');
+            }
+            $data['tables']['mobile_devices'] = [];
+            $data['tables']['mobile_receipts'] = [];
+        }
+        foreach ($data['tables']['users'] as &$user) {
+            if (DB::getSchemaBuilder()->hasColumn('users', 'mobile_role')) {
+                $user['mobile_role'] ??= 'owner';
+            }
+        }
+        unset($user);
+        if (DB::getSchemaBuilder()->hasColumn('transactions', 'cancelled_at')) {
+            foreach ($data['tables']['transactions'] as &$transaction) {
+                $transaction += ['cancelled_at' => null, 'cancelled_by' => null, 'cancellation_reason' => null];
+            }
+            unset($transaction);
+        }
+        foreach ($this->tables() as $table) {
             $columns = DB::getSchemaBuilder()->getColumnListing($table);
             if (! is_array($data['tables'][$table])) {
                 throw new RuntimeException('Tabel backup tidak valid.');
@@ -72,10 +99,10 @@ class BackupService
         }
         DB::transaction(function () use ($data) {
             // Delete in child-first order, insert parent-first; any constraint error rolls everything back.
-            foreach (array_reverse(self::TABLES) as $table) {
+            foreach (array_reverse($this->tables()) as $table) {
                 DB::table($table)->delete();
             }
-            foreach (self::TABLES as $table) {
+            foreach ($this->tables() as $table) {
                 foreach (array_chunk($data['tables'][$table], 50) as $rows) {
                     DB::table($table)->insert($rows);
                 }
@@ -84,6 +111,9 @@ class BackupService
                 DB::table('settings')->updateOrInsert(['key' => $key], ['value' => (string) $value]);
             }
             DB::table('sessions')->delete();
+            if (DB::getSchemaBuilder()->hasTable('personal_access_tokens')) {
+                DB::table('personal_access_tokens')->delete();
+            }
         });
     }
 

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
@@ -76,6 +77,9 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()]]);
         $request->user()->forceFill(['password' => Hash::make($data['password']),
             'remember_token' => Str::random(60)])->save();
+        if (Schema::hasTable('personal_access_tokens')) {
+            $request->user()->tokens()->delete();
+        }
         DB::table('sessions')->where('user_id', $request->user()->id)
             ->where('id', '!=', $request->session()->getId())->delete();
         $request->session()->regenerate();

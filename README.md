@@ -116,3 +116,8 @@ php artisan test --compact
 ```
 
 Pengujian menggunakan database SQLite terpisah di memori. Database operasional adalah `database/database.sqlite`. Jangan menghapusnya atau menjalankan `migrate:fresh` pada instalasi toko yang sudah berisi data. Pengujian integrasi Drive menggunakan respons Google tiruan; verifikasi akun Google sebenarnya dilakukan setelah Anda menghubungkannya.
+
+
+## Integrasi Flutter offline-first
+
+Panduan aktivasi MySQL dan aplikasi mobile: [MOBILE-SETUP.md](docs/MOBILE-SETUP.md). Audit, kontrak API, hasil tes dan daftar perubahan tersedia pada folder docs. Database SQLite lama tidak otomatis diganti.

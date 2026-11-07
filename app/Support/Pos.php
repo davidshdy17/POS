@@ -22,11 +22,21 @@ class Pos
         if (! preg_match('/^\d{1,7}(\.\d{1,3})?$/', $value)) {
             throw ValidationException::withMessages(['quantity' => 'Jumlah harus berupa angka positif, maksimal 3 angka desimal.']);
         }
-        $qty = (int) round((float) $value * 1000);
+        $parts = explode('.', $value, 2);
+        $qty = (int) $parts[0] * 1000 + (int) str_pad($parts[1] ?? '', 3, '0');
         if ($unit === 'pcs' && $qty % 1000 !== 0) {
             throw ValidationException::withMessages(['quantity' => 'Jumlah satuan pcs harus bulat.']);
         }
 
         return $qty;
+    }
+
+    public static function ratio(int $value, int $quantity, int $denominator): int
+    {
+        if ($value < 0 || $quantity < 0 || $denominator <= 0) {
+            throw new \InvalidArgumentException('Rasio persediaan tidak valid.');
+        }
+
+        return (int) bcdiv(bcadd(bcmul((string) $value, (string) $quantity, 0), (string) intdiv($denominator, 2), 0), (string) $denominator, 0);
     }
 }

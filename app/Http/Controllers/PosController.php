@@ -115,7 +115,19 @@ class PosController extends Controller
         return view('receipt', compact('transaction') + [
             'items' => DB::table('transaction_items')->where('transaction_id', $id)->get(),
             'cashier' => DB::table('users')->where('id', $transaction->user_id)->value('name'),
+            'cancellationEnabled' => property_exists($transaction, 'cancelled_at'),
+            'cancelledBy' => ! empty($transaction->cancelled_by) ? DB::table('users')->where('id', $transaction->cancelled_by)->value('name') : null,
         ]);
+    }
+
+    public function cancelPurchase(Request $request, int $id, InventoryService $inventory): RedirectResponse
+    {
+        $data = $request->validate(['cancellation_reason' => 'required|string|min:5|max:500']);
+        $cancelled = $inventory->cancelPurchase($id, $data['cancellation_reason'], $request->user()->id);
+
+        return redirect()->route('receipt', $id)->with('success', $cancelled
+            ? 'Pembelian dibatalkan. Stok, nilai persediaan dan laporan telah disesuaikan.'
+            : 'Pembelian ini sudah dibatalkan sebelumnya.');
     }
 
     public function stock(): View
@@ -159,7 +171,7 @@ class PosController extends Controller
     {
         [$from, $to] = $this->period($request);
         $summary = $reports->summary($from, $to);
-        $daily = DB::table('transactions')->whereBetween('date', [$from, $to])->selectRaw(
+        $daily = $reports->activeTransactions()->whereBetween('date', [$from, $to])->selectRaw(
             "date, SUM(CASE WHEN type = 'sale' THEN total ELSE 0 END) AS sales, SUM(CASE WHEN type = 'purchase' THEN total ELSE 0 END) AS purchases, SUM(CASE WHEN type = 'sale' THEN cost ELSE 0 END) AS cogs"
         )->groupBy('date')->orderByDesc('date')->get();
         $top = DB::table('transaction_items')->join('transactions', 'transactions.id', '=', 'transaction_items.transaction_id')
@@ -170,16 +182,16 @@ class PosController extends Controller
         return view('reports', compact('from', 'to', 'summary', 'daily', 'top'));
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request, ReportService $reports): StreamedResponse
     {
         [$from, $to] = $this->period($request);
 
-        return response()->streamDownload(function () use ($from, $to) {
+        return response()->streamDownload(function () use ($from, $to, $reports) {
             $f = fopen('php://output', 'w');
             fwrite($f, "\xEF\xBB\xBF");
             fputcsv($f, ['Tanggal', 'Jenis', 'Nomor', 'Pelanggan / pemasok / keterangan', 'Pembayaran', 'Subtotal', 'Diskon', 'Total', 'HPP / kerugian'], ';', '"', '');
             $safe = fn ($v) => preg_match('/^[=+\-@\t\r\n]/', (string) $v) ? "'".$v : $v;
-            foreach (DB::table('transactions')->whereBetween('date', [$from, $to])->orderBy('date')->cursor() as $t) {
+            foreach ($reports->activeTransactions()->whereBetween('date', [$from, $to])->orderBy('date')->cursor() as $t) {
                 fputcsv($f, [$t->date, $t->type === 'sale' ? 'Penjualan' : 'Pembelian', $t->id, $safe($t->party), $t->payment, $t->subtotal, $t->discount, $t->total, $t->cost], ';', '"', '');
             }
             foreach (DB::table('expenses')->whereBetween('date', [$from, $to])->cursor() as $e) {
