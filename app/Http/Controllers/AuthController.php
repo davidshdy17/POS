@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\Store;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,12 +31,31 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()],
             'store_name' => 'required|string|max:100',
         ]);
+
+        return $this->registerStore($request, $data);
+    }
+
+    public function registration(): View
+    {
+        return view('auth', ['setup' => true, 'registration' => true]);
+    }
+
+    public function register(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:80', 'email' => 'required|email|max:150|unique:users',
+            'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()],
+            'store_name' => 'required|string|max:100',
+        ]);
+
+        return $this->registerStore($request, $data);
+    }
+
+    private function registerStore(Request $request, array $data): RedirectResponse
+    {
         $user = DB::transaction(function () use ($data) {
-            // SQLite's write transaction and a unique setting prevent duplicate first-account setup.
-            DB::table('settings')->insert(['key' => 'setup_complete', 'value' => '1']);
-            abort_if(User::exists(), 403);
             $user = User::create(collect($data)->only(['name', 'email', 'password'])->all());
-            DB::table('settings')->insert(['key' => 'store_name', 'value' => $data['store_name']]);
+            Store::table('settings', $user->id)->insert(['key' => 'store_name', 'value' => $data['store_name']]);
 
             return $user;
         });

@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\BackupService;
 use App\Services\InventoryService;
 use App\Services\ReportService;
+use App\Support\Store;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -27,7 +28,7 @@ class PurchaseCancellationTest extends TestCase
 
     private function product(): int
     {
-        return DB::table('products')->insertGetId(['sku' => (string) Str::uuid(), 'name' => 'Apel uji',
+        return Store::table('products', (int) (auth()->user()?->store_owner_id ?? auth()->id() ?? User::firstOrFail()->id))->insertGetId(['sku' => (string) Str::uuid(), 'name' => 'Apel uji',
             'category' => 'Buah', 'unit' => 'kg', 'price' => 30000, 'created_at' => now(), 'updated_at' => now()]);
     }
 

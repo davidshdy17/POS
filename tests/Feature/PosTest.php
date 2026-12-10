@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Services\BackupService;
 use App\Services\ReportService;
+use App\Support\Store;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -27,7 +28,7 @@ class PosTest extends TestCase
 
     private function product(string $unit = 'kg'): int
     {
-        return DB::table('products')->insertGetId(['sku' => (string) Str::uuid(), 'name' => 'Apel Fuji',
+        return Store::table('products', (int) (auth()->user()?->store_owner_id ?? auth()->id() ?? User::firstOrFail()->id))->insertGetId(['sku' => (string) Str::uuid(), 'name' => 'Apel Fuji',
             'category' => 'Buah', 'unit' => $unit, 'price' => 30000, 'minimum_qty' => 5000,
             'created_at' => now(), 'updated_at' => now()]);
     }
@@ -140,6 +141,62 @@ class PosTest extends TestCase
         DB::table('products')->where('id', $id)->update(['active' => false]);
         $this->post('/transaksi', $this->sale($id))->assertSessionHasErrors('items');
         $this->assertDatabaseCount('transactions', 1);
+    }
+
+    public function test_only_owner_can_delete_an_unused_empty_product_and_its_grades(): void
+    {
+        $owner = $this->owner();
+        $product = $this->product();
+        $this->post('/logout');
+        $this->delete('/produk/'.$product)->assertRedirect('/login');
+        $this->actingAs(User::factory()->create(['mobile_role' => 'cashier']));
+        $this->delete('/produk/'.$product)->assertForbidden();
+
+        $this->actingAs($owner);
+        $this->post("/produk/{$product}/grade", ['name' => 'Besar', 'price' => 32000, 'active' => 1])->assertSessionHasNoErrors();
+        $this->get('/produk?status=empty')->assertOk()->assertSee('Hapus dari daftar');
+        $this->delete('/produk/'.$product)->assertRedirect('/produk')->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('products', ['id' => $product]);
+        $this->assertDatabaseMissing('product_grades', ['product_id' => $product]);
+    }
+
+    public function test_sold_out_product_is_archived_and_can_be_reactivated(): void
+    {
+        $this->owner();
+        $product = $this->product();
+        $sku = DB::table('products')->where('id', $product)->value('sku');
+        $purchase = $this->purchase($product, '1');
+        $this->post('/transaksi', $purchase)->assertSessionHasNoErrors();
+        $this->get('/produk')->assertOk()->assertDontSee('Hapus dari daftar');
+        $this->delete('/produk/'.$product)->assertSessionHasErrors('product');
+        $this->assertDatabaseHas('products', ['id' => $product, 'active' => true, 'stock_qty' => 1000]);
+
+        $sale = $this->sale($product);
+        $this->post('/transaksi', $sale)->assertSessionHasNoErrors();
+        $this->delete('/produk/'.$product)->assertRedirect('/produk')->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('products', ['id' => $product, 'active' => false, 'stock_qty' => 0, 'stock_value' => 0]);
+        $this->assertDatabaseCount('transaction_items', 2);
+        $this->assertDatabaseCount('stock_movements', 2);
+        $this->get('/transaksi/'.$this->transactionId($sale['request_key']))->assertOk()->assertSee('Apel Fuji');
+        $this->get('/produk?status=empty')->assertOk()->assertDontSee($sku);
+        $this->get('/pembelian')->assertOk()->assertDontSee($sku);
+        $this->get('/produk?status=archived')->assertOk()->assertSee('Arsip produk')->assertSee($sku);
+
+        $this->put('/produk/'.$product, ['name' => 'Apel Fuji', 'sku' => $sku, 'category' => 'Buah',
+            'unit' => 'kg', 'price' => 30000, 'minimum' => 5, 'active' => 1])->assertSessionHasNoErrors();
+        $this->get('/produk')->assertOk()->assertSee($sku);
+        $this->get('/produk?status=archived')->assertOk()->assertDontSee($sku);
+    }
+
+    public function test_product_with_only_stock_movements_is_archived(): void
+    {
+        $this->owner();
+        $product = $this->product();
+        $this->post('/stok/opname', ['product_id' => $product, 'quantity' => 0, 'expected_stock_qty' => 0,
+            'date' => today()->toDateString(), 'note' => 'Stok fisik kosong'])->assertSessionHasNoErrors();
+        $this->delete('/produk/'.$product)->assertRedirect('/produk')->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('products', ['id' => $product, 'active' => false]);
+        $this->assertDatabaseHas('stock_movements', ['product_id' => $product, 'note' => 'Stok fisik kosong']);
     }
 
     public function test_overselling_rolls_back_all_lines(): void
@@ -312,7 +369,7 @@ class PosTest extends TestCase
         try {
             $this->assertSame('drive-file', $service->upload($path)['id']);
             Http::assertSentCount(2);
-            $this->assertDatabaseHas('settings', ['key' => 'last_cloud_backup']);
+            $this->assertDatabaseHas('store_settings', ['key' => 'last_cloud_backup', 'owner_id' => auth()->id()]);
         } finally {
             File::delete($path);
         }

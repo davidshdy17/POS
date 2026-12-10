@@ -9,7 +9,7 @@ Audit dan alasan perubahan ada di [MOBILE-AUDIT.md](MOBILE-AUDIT.md). Kontrak AP
 ## Prasyarat
 
 - PHP 8.3+, Composer, ekstensi BCMath, PDO SQLite dan PDO MySQL.
-- MySQL 8+ atau MariaDB yang didukung Laravel. Pengujian pada laptop ini menggunakan MariaDB 10.4.32 dari XAMPP melalui driver `mysql`; pengujian pada Oracle MySQL 8 belum dijalankan.
+- MySQL Laragon dengan driver `mysql` pada `.env.mobile`. Di komputer ini, PHP Laragon 8.3.30 dan MySQL 9.1.0 telah diuji. Jika memakai MariaDB, gunakan driver `mariadb`.
 - Flutter/Dart dan Android SDK. Versi saat implementasi: Flutter 3.47.9 dan Dart 3.13.7.
 - Android fisik atau emulator. Untuk jaringan berbeda gunakan HTTPS, misalnya ngrok yang diarahkan ke port API.
 
@@ -26,7 +26,7 @@ Lakukan sebelum mulai mengoperasikan HP sebagai kasir. Hentikan penjualan selama
 
    Simpan lokasi file yang ditampilkan dan salinan file `.env` di tempat pribadi.
 
-2. Aktifkan MySQL di XAMPP. Buat database **baru yang kosong**, misalnya `pos_central`, di phpMyAdmin. Jangan memakai database usaha lain yang sudah berisi data.
+2. Jalankan MySQL dari Laragon. Buat database **baru yang kosong**, misalnya `pos_central`, di Database Manager Laragon. Langkah ini untuk instalasi baru atau perpindahan dari SQLite. Untuk perpindahan dari XAMPP, gunakan bagian **Pindah dari XAMPP ke Laragon** di bawah.
 
 3. Buat profil baru (tidak mengubah `.env` lama):
 
@@ -65,6 +65,26 @@ Lakukan sebelum mulai mengoperasikan HP sebagai kasir. Hentikan penjualan selama
 6. Jalankan **JALANKAN-MOBILE-API.bat**. Web administrasi dan API menggunakan profil MySQL yang sama di port 8001. Buka `http://localhost:8001` pada laptop. `JALANKAN-POS.bat` lama masih menunjuk profil SQLite/port 8000; jangan menggunakannya untuk mencatat transaksi setelah pusat MySQL diaktifkan.
 
 7. Untuk mengakses dari HP pada Wi-Fi sama, gunakan `http://IP-LAPTOP:8001`. Pada emulator Android di laptop yang sama gunakan `http://10.0.2.2:8001`. Untuk ngrok jalankan `ngrok http 8001` dan gunakan alamat HTTPS-nya. Konfigurasi trusted proxy lokal yang sudah ada dipertahankan.
+
+## Pindah dari XAMPP ke Laragon
+
+Perpindahan di komputer ini selesai pada 7 November 2026. MySQL Laragon memuat 57 transaksi, 16 produk dan 8 struk sinkronisasi dari hasil pemulihan salinan XAMPP. Saldo stok cocok dengan mutasinya dan migration grade sudah aktif. Versi PHP 8.3.30 dan MySQL 9.1.0 lulus 62 tes dengan 445 asersi.
+
+Kode POS tetap berada di `C:\0ASP\CODING\LARAVEL\AplikasiPOS\POS`. Jalankan MySQL Laragon di port **3306**. Web dan API tetap memakai **8001** melalui **JALANKAN-MOBILE-API.bat**. Jika ingin memakai terminal bawaan Laragon untuk perintah `php`, pilih **Menu → PHP → Version → PHP 8.3.30**. Peluncur POS memilih PHP Laragon secara langsung.
+
+- Profil `.env.mobile` memakai `DB_CONNECTION=mysql`, `DB_HOST=127.0.0.1`, `DB_PORT=3306`, dan `DB_DATABASE=db_poskasir`. Gunakan akun MySQL lokal yang sesuai. Pertahankan `APP_KEY` dan `POS_STORE_ID` agar pengaturan terenkripsi dan identitas server untuk Flutter tetap sama.
+- Pindahkan data melalui ekspor dan impor SQL ke database kosong pada Laragon. Salinan SQL lengkap membawa ID akun, ID perangkat, struk sinkronisasi, dan token. Salin secara logis dari sumber yang masih dapat dibaca. Direktori data MariaDB XAMPP dan MySQL Laragon memakai format berbeda.
+- Setelah impor berhasil, periksa riwayat dan stok. Dari folder proyek, pakai `POS-PHP.cmd` untuk menjalankan perintah Artisan dengan PHP Laragon. Jalankan migration biasa jika ada migration tertunda dan cadangkan database terlebih dahulu.
+
+  ```powershell
+  .\POS-PHP.cmd artisan migrate:status --env=mobile --no-interaction
+  .\POS-PHP.cmd artisan pos:backup --env=mobile --no-interaction
+  .\POS-PHP.cmd artisan migrate --env=mobile --no-interaction
+  ```
+
+  Untuk penjadwal backup harian profil Laragon, jalankan `.\POS-PHP.cmd artisan schedule:work --env=mobile` dan biarkan jendelanya aktif. `JALANKAN-BACKUP.bat` lama memakai profil SQLite.
+
+- Buka `http://localhost:8001`. Di Flutter, gunakan URL yang sama seperti sebelumnya selama alamat IP atau alamat ngrok tetap. Jika alamat berubah, ubah URL di **Pengaturan** lalu pilih **Login & unduh katalog** dengan akun yang sama. Cadangkan antrean penjualan di HP sebelum sinkronisasi pertama setelah pindah.
 
 ## Menjalankan Flutter
 

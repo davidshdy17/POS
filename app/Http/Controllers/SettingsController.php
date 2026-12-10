@@ -3,11 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Services\BackupService;
+use App\Support\Store;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -18,10 +18,10 @@ class SettingsController extends Controller
 {
     public function index(BackupService $backups): View
     {
-        $directory = storage_path('app/private/backups');
+        $directory = Store::backupDirectory();
         $files = File::isDirectory($directory) ? collect(File::files($directory))->sortByDesc(fn ($f) => $f->getMTime()) : collect();
 
-        return view('settings', ['settings' => DB::table('settings')->whereNotIn('key', ['google_client_id', 'google_client_secret', 'google_refresh_token'])->pluck('value', 'key'),
+        return view('settings', ['settings' => Store::table('settings')->whereNotIn('key', ['google_client_id', 'google_client_secret', 'google_refresh_token'])->pluck('value', 'key'),
             'files' => $files->take(30), 'connected' => (bool) $backups->secret('google_refresh_token'),
             'configured' => (bool) $backups->secret('google_client_id')]);
     }
@@ -30,7 +30,7 @@ class SettingsController extends Controller
     {
         $data = $request->validate(['store_name' => 'required|string|max:100', 'store_address' => 'nullable|string|max:250', 'store_phone' => 'nullable|string|max:40']);
         foreach ($data as $key => $value) {
-            DB::table('settings')->updateOrInsert(['key' => $key], ['value' => $value]);
+            Store::table('settings')->updateOrInsert(['key' => $key], ['value' => $value]);
         }
 
         return back()->with('success', 'Identitas toko disimpan.');
@@ -55,7 +55,7 @@ class SettingsController extends Controller
     public function download(string $name): BinaryFileResponse
     {
         abort_unless(preg_match('/^pos-\d{8}-\d{6}-[a-z0-9]{6}\.json\.gz$/', $name), 404);
-        $path = storage_path('app/private/backups/'.$name);
+        $path = Store::backupDirectory().'/'.$name;
         abort_unless(File::exists($path), 404);
 
         return response()->download($path);
@@ -67,7 +67,7 @@ class SettingsController extends Controller
             'client_secret' => 'required|string|max:250', 'current_password' => 'required|current_password']);
         $backups->setSecret('google_client_id', $data['client_id']);
         $backups->setSecret('google_client_secret', $data['client_secret']);
-        DB::table('settings')->where('key', 'google_refresh_token')->delete();
+        Store::table('settings')->where('key', 'google_refresh_token')->delete();
 
         return back()->with('success', 'Konfigurasi Google disimpan. Klik Hubungkan Google Drive.');
     }
@@ -113,7 +113,7 @@ class SettingsController extends Controller
     public function disconnect(Request $request): RedirectResponse
     {
         $request->validate(['current_password' => 'required|current_password']);
-        DB::table('settings')->where('key', 'google_refresh_token')->delete();
+        Store::table('settings')->where('key', 'google_refresh_token')->delete();
 
         return back()->with('success', 'Sambungan Google Drive dilepas dari aplikasi.');
     }

@@ -1,5 +1,5 @@
 @php
- $store = \Illuminate\Support\Facades\DB::table('settings')->where('key', 'store_name')->value('value') ?: 'Toko Buah';
+ $store = \App\Support\Store::table('settings')->where('key', 'store_name')->value('value') ?: 'Toko Buah';
  $nav = [['dashboard','grid','Ringkasan'],['register','cart','Kasir'],['purchase','bag','Pembelian'],['products','box','Produk & stok'],['stock','leaf','Mutasi & buah rusak'],['history','history','Riwayat transaksi'],['expenses','wallet','Biaya operasional'],['reports','chart','Laporan keuangan']];
 @endphp
 <!DOCTYPE html>
@@ -8,11 +8,11 @@
  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
  <meta name="theme-color" content="#2563eb"><meta name="csrf-token" content="{{ csrf_token() }}">
  <title>@yield('title', 'Ringkasan') · {{ $store }}</title>
- <link rel="stylesheet" href="{{ asset('css/pos.css') }}">
+ <link rel="stylesheet" href="{{ asset('css/pos.css') }}?v={{ filemtime(public_path('css/pos.css')) }}">
      <link rel="icon"
           type="image/png"
           href="{{ asset('POS.png') }}">
- <script src="{{ asset('js/app.js') }}" defer></script>
+ <script src="{{ asset('js/app.js') }}?v={{ filemtime(public_path('js/app.js')) }}" defer></script>
  @stack('head')
 </head>
 <body>

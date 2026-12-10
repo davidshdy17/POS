@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\User;
+use App\Support\Store;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -13,10 +15,23 @@ class BackupService
 {
     public const TABLES = ['users', 'products', 'transactions', 'transaction_items', 'stock_movements', 'expenses'];
 
+    private const MOBILE_TABLES = ['mobile_devices', 'mobile_receipts'];
+
     private function tables(): array
     {
-        return DB::getSchemaBuilder()->hasTable('mobile_receipts')
-            ? [...self::TABLES, 'mobile_devices', 'mobile_receipts'] : self::TABLES;
+        $schema = DB::getSchemaBuilder();
+
+        return $this->tableList($schema->hasTable('product_grades'), $schema->hasTable('mobile_receipts'));
+    }
+
+    private function tableList(bool $grades, bool $mobile): array
+    {
+        $tables = self::TABLES;
+        if ($grades) {
+            array_splice($tables, 2, 0, ['product_grades']);
+        }
+
+        return $mobile ? [...$tables, ...self::MOBILE_TABLES] : $tables;
     }
 
     public function create(): string
@@ -24,7 +39,10 @@ class BackupService
         $payload = DB::transaction(function () {
             $tables = [];
             foreach ($this->tables() as $table) {
-                $tables[$table] = DB::table($table)->orderBy('id')->get()->map(function ($row) use ($table) {
+                $query = $table === 'users'
+                    ? DB::table('users')->where(fn ($q) => $q->where('id', Store::ownerId())->orWhere('store_owner_id', Store::ownerId()))
+                    : Store::table($table);
+                $tables[$table] = $query->orderBy('id')->get()->map(function ($row) use ($table) {
                     $data = (array) $row;
                     if ($table === 'users') {
                         $data['remember_token'] = null;
@@ -34,14 +52,16 @@ class BackupService
                 })->all();
             }
 
-            return ['version' => count($tables) > count(self::TABLES) ? 2 : 1, 'created_at' => now()->toIso8601String(), 'tables' => $tables,
-                'store' => DB::table('settings')->whereIn('key', ['store_name', 'store_address', 'store_phone'])->pluck('value', 'key')->all()];
+            $version = 4;
+
+            return ['version' => $version, 'owner_id' => Store::ownerId(), 'created_at' => now()->toIso8601String(), 'tables' => $tables,
+                'store' => Store::table('settings')->whereIn('key', ['store_name', 'store_address', 'store_phone'])->pluck('value', 'key')->all()];
         });
         $json = json_encode($payload, JSON_THROW_ON_ERROR);
         $document = json_encode(['checksum' => hash('sha256', $json), 'payload' => $json], JSON_THROW_ON_ERROR);
-        File::ensureDirectoryExists(storage_path('app/private/backups'));
+        File::ensureDirectoryExists(Store::backupDirectory());
         $name = 'pos-'.now()->format('Ymd-His').'-'.Str::lower(Str::random(6)).'.json.gz';
-        $path = storage_path('app/private/backups/'.$name);
+        $path = Store::backupDirectory().'/'.$name;
         File::put($path, gzencode($document, 9));
 
         return $path;
@@ -49,6 +69,9 @@ class BackupService
 
     public function restore(string $path): void
     {
+        if (User::whereNull('store_owner_id')->orWhereColumn('store_owner_id', 'id')->count() > 1) {
+            throw new RuntimeException('Pemulihan seluruh database dinonaktifkan saat ada beberapa toko. Gunakan database tujuan kosong untuk pemulihan terisolasi.');
+        }
         $raw = file_get_contents($path);
         if ($raw === false || strlen($raw) > 50 * 1024 * 1024) {
             throw new RuntimeException('Backup terlalu besar atau tidak dapat dibaca.');
@@ -63,52 +86,64 @@ class BackupService
         }
         $data = json_decode($envelope['payload'], true, 512, JSON_THROW_ON_ERROR);
         $version = $data['version'] ?? null;
-        $expected = $version === 1 ? self::TABLES : $this->tables();
-        if (! in_array($version, [1, 2], true) || array_keys($data['tables'] ?? []) !== $expected || empty($data['tables']['users'])) {
+        if (($data['owner_id'] ?? Store::ownerId()) !== Store::ownerId()) {
+            throw new RuntimeException('Backup ini milik toko lain.');
+        }
+        $sourceTables = $data['tables'] ?? null;
+        $destinationTables = $this->tables();
+        $sourceMobile = is_array($sourceTables) && array_key_exists('mobile_receipts', $sourceTables);
+        $expected = match ($version) {
+            1 => self::TABLES,
+            2 => $this->tableList(false, true),
+            3, 4 => $this->tableList(true, $sourceMobile),
+            default => [],
+        };
+        if (! is_array($sourceTables) || array_keys($sourceTables) !== $expected || empty($sourceTables['users'])
+            || array_diff($expected, $destinationTables)) {
             throw new RuntimeException('Versi atau isi backup tidak didukung.');
         }
-        if ($version === 1 && DB::getSchemaBuilder()->hasTable('mobile_receipts')) {
+        if (! $sourceMobile && in_array('mobile_receipts', $destinationTables, true)) {
             if (DB::table('mobile_receipts')->exists()) {
                 throw new RuntimeException('Backup lama tidak membawa receipt mobile. Pulihkan pada database tujuan kosong agar idempotency tidak hilang.');
             }
             $data['tables']['mobile_devices'] = [];
             $data['tables']['mobile_receipts'] = [];
         }
-        foreach ($data['tables']['users'] as &$user) {
-            if (DB::getSchemaBuilder()->hasColumn('users', 'mobile_role')) {
-                $user['mobile_role'] ??= 'owner';
-            }
+        if ($version < 3 && in_array('product_grades', $destinationTables, true)) {
+            $data['tables']['product_grades'] = [];
         }
-        unset($user);
-        if (DB::getSchemaBuilder()->hasColumn('transactions', 'cancelled_at')) {
-            foreach ($data['tables']['transactions'] as &$transaction) {
-                $transaction += ['cancelled_at' => null, 'cancelled_by' => null, 'cancellation_reason' => null];
-            }
-            unset($transaction);
-        }
-        foreach ($this->tables() as $table) {
+
+        $defaults = $this->legacyRowDefaults($version, $destinationTables);
+        foreach ($destinationTables as $table) {
             $columns = DB::getSchemaBuilder()->getColumnListing($table);
             if (! is_array($data['tables'][$table])) {
                 throw new RuntimeException('Tabel backup tidak valid.');
             }
-            foreach ($data['tables'][$table] as $row) {
-                if (! is_array($row) || array_diff(array_keys($row), $columns) || array_diff($columns, array_keys($row))) {
+            foreach ($data['tables'][$table] as &$row) {
+                if (! is_array($row)) {
+                    throw new RuntimeException('Struktur tabel '.$table.' tidak sesuai.');
+                }
+                $row += $defaults[$table] ?? [];
+                if (array_diff(array_keys($row), $columns) || array_diff($columns, array_keys($row))) {
                     throw new RuntimeException('Struktur tabel '.$table.' tidak sesuai.');
                 }
             }
+            unset($row);
         }
-        DB::transaction(function () use ($data) {
+        DB::transaction(function () use ($data, $destinationTables) {
             // Delete in child-first order, insert parent-first; any constraint error rolls everything back.
-            foreach (array_reverse($this->tables()) as $table) {
+            Store::table('settings')->delete();
+            DB::table('users')->update(['store_owner_id' => null]);
+            foreach (array_reverse($destinationTables) as $table) {
                 DB::table($table)->delete();
             }
-            foreach ($this->tables() as $table) {
+            foreach ($destinationTables as $table) {
                 foreach (array_chunk($data['tables'][$table], 50) as $rows) {
                     DB::table($table)->insert($rows);
                 }
             }
             foreach (collect($data['store'] ?? [])->only(['store_name', 'store_address', 'store_phone']) as $key => $value) {
-                DB::table('settings')->updateOrInsert(['key' => $key], ['value' => (string) $value]);
+                Store::table('settings')->updateOrInsert(['key' => $key], ['value' => (string) $value]);
             }
             DB::table('sessions')->delete();
             if (DB::getSchemaBuilder()->hasTable('personal_access_tokens')) {
@@ -117,16 +152,40 @@ class BackupService
         });
     }
 
+    private function legacyRowDefaults(int $version, array $tables): array
+    {
+        $schema = DB::getSchemaBuilder();
+        $defaults = ['users' => ['store_owner_id' => null]];
+        foreach ($tables as $table) {
+            if ($table !== 'users') {
+                $defaults[$table] = ['owner_id' => Store::ownerId()];
+            }
+        }
+        if ($schema->hasColumn('users', 'mobile_role')) {
+            $defaults['users'] += ['mobile_role' => 'owner'];
+        }
+        if ($schema->hasColumn('transactions', 'cancelled_at')) {
+            $defaults['transactions'] += ['cancelled_at' => null, 'cancelled_by' => null, 'cancellation_reason' => null];
+        }
+        if ($version < 3 && in_array('product_grades', $tables, true)) {
+            $defaults['products'] += ['minimum_sale_price' => null];
+            $defaults['transaction_items'] += ['grade_id' => null, 'grade_name' => null, 'is_custom_price' => false,
+                'price_override_reason' => null, 'acquisition_cost' => null];
+        }
+
+        return $defaults;
+    }
+
     public function secret(string $key): ?string
     {
-        $value = DB::table('settings')->where('key', $key)->value('value');
+        $value = Store::table('settings')->where('key', $key)->value('value');
 
         return $value ? Crypt::decryptString($value) : null;
     }
 
     public function setSecret(string $key, string $value): void
     {
-        DB::table('settings')->updateOrInsert(['key' => $key], ['value' => Crypt::encryptString($value)]);
+        Store::table('settings')->updateOrInsert(['key' => $key], ['value' => Crypt::encryptString($value)]);
     }
 
     public function upload(string $path): array
@@ -150,7 +209,7 @@ class BackupService
         if (! $response->successful()) {
             throw new RuntimeException('Unggahan ke Google Drive gagal. Backup lokal tetap tersimpan.');
         }
-        DB::table('settings')->updateOrInsert(['key' => 'last_cloud_backup'], ['value' => now()->toDateTimeString()]);
+        Store::table('settings')->updateOrInsert(['key' => 'last_cloud_backup'], ['value' => now()->toDateTimeString()]);
 
         return $response->json();
     }

@@ -2,6 +2,8 @@
 
 Aplikasi web Laravel untuk kasir dan pengelolaan toko buah. Proyek tersedia di `C:\0ASP\CODING\LARAVEL\AplikasiPOS\POS` dengan Laravel 13, PHP 8.3, dan database SQLite. Tampilan putih-biru responsif, berbahasa Indonesia, dengan zona waktu Asia/Jakarta.
 
+Untuk instalasi yang sudah terhubung ke Flutter, jalankan MySQL Laragon dan **JALANKAN-MOBILE-API.bat**. Buka `http://localhost:8001`. Langkah pemindahan dan pengaturan database ada di [panduan Laragon dan Flutter](docs/MOBILE-SETUP.md#pindah-dari-xampp-ke-laragon). Panduan port 8000 di bawah berlaku untuk profil SQLite.
+
 ## Mulai menggunakan
 
 1. Klik dua kali **JALANKAN-POS.bat** di folder proyek. Biarkan jendelanya terbuka selama toko memakai aplikasi.

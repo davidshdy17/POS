@@ -37,8 +37,8 @@ class TrustedProxyTest extends TestCase
             ->withServerVariables($this->forwardedHeaders())
             ->get('http://localhost:8000/kasir')
             ->assertOk()
-            ->assertSee('src="https://roundup-tactful-refill.ngrok-free.dev/js/app.js"', false)
-            ->assertSee('src="https://roundup-tactful-refill.ngrok-free.dev/js/register.js"', false)
+            ->assertSee('src="https://roundup-tactful-refill.ngrok-free.dev/js/app.js?v=', false)
+            ->assertSee('src="https://roundup-tactful-refill.ngrok-free.dev/js/register.js?v=', false)
             ->assertSee('action="https://roundup-tactful-refill.ngrok-free.dev/transaksi"', false)
             ->assertDontSee('http://roundup-tactful-refill.ngrok-free.dev', false);
     }

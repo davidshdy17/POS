@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\SyncConflict;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\Store;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,12 +26,12 @@ class AuthController extends Controller
 
         return DB::transaction(function () use ($data, $user) {
             $deviceId = strtolower($data['device_id']);
-            $primary = DB::table('mobile_devices')->where('primary_slot', 'primary')->lockForUpdate()->first();
+            $primary = Store::table('mobile_devices', Store::ownerId($user))->where('primary_slot', 'primary')->lockForUpdate()->first();
             if ($primary && ($primary->id !== $deviceId || (int) $primary->user_id !== $user->id || ! $primary->enabled)) {
                 throw new SyncConflict('primary_device_conflict', 'Toko sudah terikat pada satu perangkat kasir utama. Gunakan perangkat tersebut.');
             }
             if (! $primary) {
-                DB::table('mobile_devices')->insert(['id' => $deviceId, 'user_id' => $user->id, 'name' => $data['device_name'],
+                Store::table('mobile_devices', Store::ownerId($user))->insert(['id' => $deviceId, 'user_id' => $user->id, 'name' => $data['device_name'],
                     'primary_slot' => 'primary', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
             }
             $abilities = ['products:read', 'sales:write', 'sales:read', 'sync:read'];

@@ -19,10 +19,13 @@ class MobileSaleRequest extends FormRequest
             'paid' => 'required|integer|min:0|max:100000000000', 'party' => 'nullable|string|max:100',
             'note' => 'nullable|string|max:1000', 'total' => 'prohibited', 'stock_qty' => 'prohibited',
             'items' => 'required|array|min:1|max:100',
-            'items.*' => 'array:product_id,qty,unit,price',
-            'items.*.product_id' => 'required|integer|min:1|distinct',
+            'items.*' => 'array:product_id,qty,unit,price,grade_id,price_mode,price_override_reason',
+            'items.*.product_id' => 'required|integer|min:1',
             'items.*.qty' => 'required|integer|min:1|max:1000000000',
             'items.*.unit' => 'required|in:kg,pcs', 'items.*.price' => 'required|integer|min:1|max:100000000',
+            'items.*.grade_id' => 'nullable|integer|min:1',
+            'items.*.price_mode' => 'sometimes|required|in:custom',
+            'items.*.price_override_reason' => 'nullable|string|max:500|prohibited_unless:items.*.price_mode,custom',
         ];
     }
 }

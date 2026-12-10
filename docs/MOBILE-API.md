@@ -50,7 +50,26 @@ Respons baru 201:
 {"server_id":"identitas-toko","status":"confirmed","receipt":{"cursor":1,"uuid":"00000000-0000-4000-8000-000000000002","transaction_id":1,"total":35000,"cost":25000,"payload":{"uuid":"...","date":"2026-11-01","payment":"cash","discount":2500,"paid":50000,"party":null,"note":null,"items":[{"product_id":1,"qty":1250,"unit":"kg","price":30000}]},"duplicate":false}}
 ```
 
-UUID yang sama dengan payload/pemilik/perangkat yang sama mengembalikan 200 dan `duplicate=true`, meskipun harga/stok sudah berubah setelah transaksi pertama. Perubahan urutan item tidak mengubah hash, karena server mengurutkan berdasarkan product_id. UUID sama dengan isi berbeda ditolak; tidak menimpa transaksi sebelumnya. Receipt dan transaksi disimpan atomik, sehingga putus jaringan setelah commit aman untuk diulang.
+UUID yang sama dengan payload, pemilik, dan perangkat yang sama mengembalikan 200 dan `duplicate=true`, meskipun harga atau stok sudah berubah setelah transaksi pertama. Server mengurutkan item berdasarkan produk, grade, mode harga, dan harga agar pengiriman ulang dengan urutan baris berbeda tetap menghasilkan hash yang sama. Format payload dan hash untuk penjualan harga standar tetap kompatibel dengan receipt yang sudah tersimpan. UUID sama dengan isi berbeda ditolak. Receipt dan transaksi disimpan atomik, sehingga putus jaringan setelah commit aman untuk diulang.
+
+### Grade dan harga khusus
+
+`GET /products` dan snapshot `/sync/pull` menyertakan `minimum_sale_price` (rupiah per kg/pcs atau `null`) dan `grades` (daftar grade aktif dengan `id`, `name`, dan `price`). Semua grade memakai `stock_qty` pada produk induk. Perubahan grade ikut mengubah `catalog_cursor`.
+
+- Untuk harga standar, kirim bentuk item yang sama seperti sebelumnya.
+- Untuk harga grade, tambahkan `grade_id` dan isi `price` dengan harga grade di katalog yang diunduh. Grade harus masih aktif, milik produk tersebut, dan harganya harus sama ketika transaksi diterima. Beberapa baris untuk produk yang sama boleh menggunakan grade atau harga khusus berbeda. Server memeriksa total kebutuhan stok seluruh baris produk itu.
+- Untuk harga khusus, kirim `"price_mode":"custom"` dan isi `price` dengan harga aktual yang dimasukkan pemilik. `grade_id` tetap opsional. Server hanya menerima harga khusus dari pengguna berperan owner dan memakai batas harga **saat sinkronisasi**. Kirim `price_override_reason` sepanjang 5–500 karakter jika harga khusus lebih rendah dari batas tersebut. Harga ini hanya disimpan pada item transaksi. Payload receipt memuat `price_override_reason: null` jika alasan harga khusus tidak diisi.
+
+Contoh dua baris untuk satu produk dengan stok gabungan:
+
+```json
+[
+  {"product_id":1,"qty":2000,"unit":"kg","price":18000,"grade_id":2},
+  {"product_id":1,"qty":1500,"unit":"kg","price":11000,"grade_id":4,"price_mode":"custom","price_override_reason":"Buah terlalu matang"}
+]
+```
+
+Flutter yang sudah terpasang tetap mengirim penjualan harga standar. Ketika penjualan dengan grade atau harga khusus dilakukan di web, Flutter melihat pengurangan stok produk pada sinkronisasi berikutnya. Penjualan web tidak dikirim sebagai receipt penjualan perangkat. Memilih grade, memasukkan harga khusus, atau mengimpor receipt perangkat dengan beberapa baris untuk produk yang sama memerlukan dukungan di aplikasi Flutter.
 
 ## Pull dan cursor
 
@@ -61,6 +80,8 @@ UUID yang sama dengan payload/pemilik/perangkat yang sama mengembalikan 200 dan 
 Respons berisi server_id, protocol=1, server_time, catalog_cursor, products, acknowledged, receipts, receipt_cursor, has_more, expenses. `products=null` berarti fingerprint katalog sama; array kosong berarti katalog kosong. Fingerprint dihitung dari katalog lengkap, termasuk stok dan harga yang diubah lewat web. Ini MVP snapshot dengan deteksi perubahan, bukan stream delta per produk.
 
 `acknowledged` mengonfirmasi UUID lokal yang belum tercermin pada snapshot. `receipts` memuat maksimum 200 receipt perangkat yang ID-nya melebihi cursor. Ulangi selama has_more=true. Semua data pada satu respons dibaca dalam transaksi/snapshot database konsisten. Katalog lengkap dikirim ketika berubah (belum dipaginasi untuk snapshot toko kecil); known_uuids maksimal 10000.
+
+Klien yang mendukung grade dan harga khusus mengirim `"pricing_version":2` pada body `/sync/pull`. Endpoint, `protocol: 1`, dan cursor tetap sama. Jika ada receipt perangkat dengan grade atau harga khusus yang belum bisa dibaca klien lama, server mengembalikan 409 `client_upgrade_required`. Receipt tetap tersimpan dan cursor dapat dipakai kembali setelah klien diperbarui.
 
 Di Flutter:
 
@@ -78,6 +99,8 @@ Di Flutter:
 | 409 price_or_unit_changed | Harga/satuan berubah; pemeriksaan pemilik |
 | 409 stock_conflict | Stok pusat kurang; pemeriksaan pemilik |
 | 409 product_unavailable | Produk hilang/nonaktif |
+| 409 grade_unavailable | Grade hilang, dinonaktifkan, atau milik produk lain |
+| 409 client_upgrade_required | Pull memuat receipt dengan grade atau harga khusus yang perlu klien kompatibel |
 | 409 idempotency_conflict | UUID berbenturan atau isi berbeda; jangan ganti UUID otomatis |
 | 409 primary_device_conflict | Perangkat utama sudah terdaftar |
 | 422 | Validasi jumlah, pembayaran, diskon, tanggal atau format gagal; simpan transaksi sebagai bermasalah |
@@ -87,6 +110,6 @@ Error konflik berisi `code`, `message`, `details`. Error validasi mengikuti Lara
 
 ## Inventory owner
 
-Pembelian menerima `request_key` UUID, date, party opsional, payment, note opsional, items [{product_id,quantity,price}]. `quantity` berupa unit desimal seperti "1.250", bukan qty per 1/1000 seperti kontrak sales. Endpoint ini untuk administrasi online, belum ada antrean pembelian offline pada Flutter.
+Pembelian menerima `request_key` UUID, `date`, `party` opsional, `payment`, `note` opsional, dan `items`. Tiap item berisi `product_id`, `quantity` desimal seperti `"1.250"`, serta tepat satu dari `price` (harga per kg/pcs, format lama) atau `acquisition_cost` (total biaya perolehan rupiah untuk baris borongan). `acquisition_cost` dapat mencakup ongkos angkut yang dialokasikan pada lot. Catat biaya angkut yang sudah dimasukkan di sini sekali saja. Server menyimpan total tersebut secara utuh dan menghitung harga pokok rata-rata per kg/pcs. Endpoint ini untuk administrasi online, belum ada antrean pembelian offline pada Flutter.
 
 Buah rusak menerima product_id, quantity desimal, date, note wajib. Endpoint ini tidak dipanggil otomatis ulang oleh Flutter karena belum memiliki UUID idempotency tersendiri. MVP mengirim penjualan saja dari antrean offline.

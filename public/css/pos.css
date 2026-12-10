@@ -17,3 +17,20 @@
 .cancellation-panel h2{font-size:17px;margin:0 0 12px}
 .cancellation-panel p{font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .cancellation-record{border-color:#efc5ca;background:#fffafa}
+
+.side-stack{display:grid;gap:20px;min-width:0}
+.subform{border-top:1px solid var(--border);padding:12px 0;font-size:12px}
+.subform summary{cursor:pointer;font-weight:600}
+.subform summary .badge{margin-left:5px}
+.subform form{padding-top:12px}
+.line-editor{margin:0 22px 16px;padding:16px;border:1px solid var(--border);border-radius:10px;background:#f8fafd;scroll-margin:76px 0 16px}
+.line-editor h3{font-size:14px;margin-bottom:8px}
+.line-editor .notice{margin:10px 0}
+.line-editor .button-row,.cart-item-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cart-item-heading{gap:8px}
+.cart-item .hint{overflow-wrap:anywhere}
+.cart-item .hint.negative{color:var(--red)}
+@media(max-width:1000px){.split-grid>.side-stack{grid-row:1}}
+@media(max-width:760px){.line-editor{margin:0 17px 16px}}
+
+.line-chart{padding:16px 20px;overflow-x:auto}.line-chart svg{width:100%;min-width:440px;display:block}.chart-grid{stroke:#e5eaf0;stroke-width:1}.chart-axis{fill:#64748b;font-size:12px}.sales-line{fill:none;stroke:#2563eb;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}.sales-point{fill:#fff;stroke:#2563eb;stroke-width:3}.sales-point:focus{fill:#2563eb;outline:none}
